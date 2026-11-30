@@ -16,6 +16,8 @@
 
 #if defined(__linux__)
 #include <sys/eventfd.h>
+#elif defined(ESP_PLATFORM)
+#include "esp_idf_eventfd.h"
 #endif
 
 int inkwell_wake_open(struct inkwell_wake *wake) {
@@ -44,6 +46,13 @@ int inkwell_wake_open(struct inkwell_wake *wake) {
     }
     wake->fd = fd;
     wake->write_fd = fd;
+#elif defined(ESP_PLATFORM)
+    const int fd = inkwell_esp_idf_eventfd_open();
+    if (fd < 0) {
+        return fd;
+    }
+    wake->fd = fd;
+    wake->write_fd = fd;
 #else
     int fds[2];
     const int opened = inkwell_fd_pipe(fds);
@@ -66,7 +75,7 @@ int inkwell_wake_signal(const struct inkwell_wake *wake) {
         return -EBADF;
     }
     return SetEvent(event) != 0 ? 0 : -EIO;
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(ESP_PLATFORM)
     const uint64_t one = 1;
     const ssize_t written = write(wake->write_fd, &one, sizeof one);
 #else
@@ -98,6 +107,14 @@ int inkwell_wake_drain(const struct inkwell_wake *wake) {
         return -EIO;
     }
     return 1;
+#elif defined(ESP_PLATFORM)
+    /* ESP-IDF's eventfd never blocks and always answers with the counter, so a pending wake is a
+       counter that is not zero - see esp_idf_eventfd.h. */
+    uint64_t count = 0;
+    if (read(wake->fd, &count, sizeof count) != (ssize_t)sizeof count) {
+        return -errno;
+    }
+    return count != 0U ? 1 : 0;
 #else
     /* Eight bytes is exactly one eventfd read, and on a pipe it is eight signals at a time -
        looped until the pipe says it is empty. */

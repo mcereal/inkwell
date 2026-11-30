@@ -111,12 +111,15 @@ compiles for a real backend and updating this table. A fourth system is a decisi
 shape of the stack, in the same way a new area is.
 
 **ESP-IDF (partial).** Under ESP-IDF's build, `CMakeLists.txt` is an ESP-IDF component holding
-`base/` alone, over `runtime/base_esp_idf.c`: the clock is `esp_timer`, the random source the
-chip's generator, and files go through ESP-IDF's VFS. Put the repository under a project's
-`components/` as `inkwell` and `REQUIRES inkwell`. The loop and every area that registers on it
-are not in the component until `runtime/` has a FreeRTOS backend, so calling one fails to link
-rather than refusing. CI builds `tests/esp-idf/` for the ESP32-S3, and flashed to a board it prints
-its checks.
+`base/` and `runtime/`. The base leaves stand on `runtime/base_esp_idf.c`: the clock is
+`esp_timer`, the random source is the chip's generator, and files go through ESP-IDF's VFS. The
+loop is `select()` over that VFS, the wake is an eventfd, and a timer is an eventfd that an
+`esp_timer` writes to, which is the same contract as a timerfd. Signals, child processes and the
+crash handler refuse: ESP-IDF has none of the first two and its own panic handler for the third.
+Put the repository under a project's `components/` as `inkwell` and `REQUIRES inkwell`.
+`net/`, `ble/` and `io/` are not in the component until each has a port, so calling one fails to
+link rather than refusing. CI builds `tests/esp-idf/` for the ESP32-S3, and flashed to a board it
+checks the base calls, timers firing and counting, and another task stopping the loop.
 
 ### Building it
 

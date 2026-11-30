@@ -32,6 +32,13 @@
  * called once with the union as it is under epoll. And end-of-file is a flag on a filter rather
  * than an event of its own, so it is mapped onto what epoll would have said; see kqueue_mask().
  *
+ * On ESP-IDF, select(), over the descriptors ESP-IDF's VFS hands out - lwIP sockets, the UART and
+ * USB console, the eventfds the wake and the timer are made of. A FreeRTOS microcontroller has
+ * no epoll and no kqueue, and select() is the one wait its VFS offers across all of them. There
+ * is no poll set to keep: the table is the registration, and each wait builds its fd_sets from
+ * it. select() cannot say "hung up" - a closed peer is readable, and the read that returns 0 is
+ * the end - nor tell an error from readiness except through the exception set.
+ *
  * On Windows there is no descriptor to poll. A source is a waitable HANDLE, a timer or an event
  * held behind an integer token, or a socket whose readiness WSAEventSelect() turns into one. The
  * wait is WaitForMultipleObjects() over them all, which caps a loop at MAXIMUM_WAIT_OBJECTS;
@@ -48,6 +55,8 @@ _Static_assert(INKWELL_LOOP_PRI == EPOLLPRI, "INKWELL_LOOP_PRI is EPOLLPRI");
 _Static_assert(INKWELL_LOOP_OUT == EPOLLOUT, "INKWELL_LOOP_OUT is EPOLLOUT");
 _Static_assert(INKWELL_LOOP_ERR == EPOLLERR, "INKWELL_LOOP_ERR is EPOLLERR");
 _Static_assert(INKWELL_LOOP_HUP == EPOLLHUP, "INKWELL_LOOP_HUP is EPOLLHUP");
+#elif defined(ESP_PLATFORM)
+#include <sys/select.h>
 #else
 #include <fcntl.h>
 #include <sys/event.h>
@@ -72,6 +81,10 @@ static long socket_events(uint32_t events) {
 
 static int backend_open(void) {
     return 0;
+}
+
+static void backend_close(int poll_fd) {
+    (void)poll_fd;
 }
 
 static int backend_add(struct inkwell_loop *loop, struct inkwell_loop_source *source) {
@@ -118,6 +131,10 @@ static int backend_open(void) {
     return fd < 0 ? -errno : fd;
 }
 
+static void backend_close(int poll_fd) {
+    (void)close(poll_fd);
+}
+
 static int backend_ctl(int poll_fd, int op, struct inkwell_loop_source *source, uint32_t events) {
     struct epoll_event event;
     event.events = events;
@@ -139,6 +156,37 @@ static int backend_remove(struct inkwell_loop *loop, struct inkwell_loop_source 
     return epoll_ctl(loop->poll_fd, EPOLL_CTL_DEL, source->fd, NULL) < 0 ? -errno : 0;
 }
 
+#elif defined(ESP_PLATFORM)
+
+/* No poll set: 0 stands for one, as on Windows, and closing it closes nothing. */
+static int backend_open(void) {
+    return 0;
+}
+
+static void backend_close(int poll_fd) {
+    (void)poll_fd;
+}
+
+/* A descriptor select() cannot hold is refused when it is added, not lost at the first wait. */
+static int backend_add(struct inkwell_loop *loop, struct inkwell_loop_source *source) {
+    (void)loop;
+    return source->fd < FD_SETSIZE ? 0 : -EMFILE;
+}
+
+static int backend_update(struct inkwell_loop *loop, struct inkwell_loop_source *source,
+                          uint32_t was) {
+    (void)loop;
+    (void)source;
+    (void)was;
+    return 0;
+}
+
+static int backend_remove(struct inkwell_loop *loop, struct inkwell_loop_source *source) {
+    (void)loop;
+    (void)source;
+    return 0;
+}
+
 #else
 
 static int backend_open(void) {
@@ -148,6 +196,10 @@ static int backend_open(void) {
     }
     (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
     return fd;
+}
+
+static void backend_close(int poll_fd) {
+    (void)close(poll_fd);
 }
 
 /*
@@ -294,9 +346,7 @@ int inkwell_loop_init(struct inkwell_loop *loop) {
     const int woken = inkwell_wake_open(&loop->wake);
     if (woken < 0) {
         inkwell_log_error("loop", "creating the wake failed: %s", strerror(-woken));
-#if !defined(_WIN32)
-        close(loop->poll_fd);
-#endif
+        backend_close(loop->poll_fd);
         loop->poll_fd = -1;
         return woken;
     }
@@ -305,9 +355,7 @@ int inkwell_loop_init(struct inkwell_loop *loop) {
     if (result < 0) {
         inkwell_log_error("loop", "Failed to register wake FD: %d", result);
         inkwell_wake_close(&loop->wake);
-#if !defined(_WIN32)
-        close(loop->poll_fd);
-#endif
+        backend_close(loop->poll_fd);
         loop->poll_fd = -1;
         return result;
     }
@@ -332,9 +380,7 @@ void inkwell_loop_shutdown(struct inkwell_loop *loop) {
     inkwell_wake_close(&loop->wake);
 
     if (loop->poll_fd >= 0) {
-#if !defined(_WIN32)
-        close(loop->poll_fd);
-#endif
+        backend_close(loop->poll_fd);
         loop->poll_fd = -1;
     }
 
@@ -604,6 +650,85 @@ static int backend_dispatch(struct inkwell_loop *loop, int wait_ms) {
         source->callback(source->fd, events[i].events, source->userdata);
     }
     return ready;
+}
+#elif defined(ESP_PLATFORM)
+static int backend_dispatch(struct inkwell_loop *loop, int wait_ms) {
+    fd_set readable;
+    fd_set writable;
+    fd_set failed;
+    FD_ZERO(&readable);
+    FD_ZERO(&writable);
+    FD_ZERO(&failed);
+    int top = -1;
+    for (int i = 0; i < INKWELL_LOOP_MAX_SOURCES; ++i) {
+        const struct inkwell_loop_source *source = &loop->sources[i];
+        if (!source->active) {
+            continue;
+        }
+        if ((source->events & (INKWELL_LOOP_IN | INKWELL_LOOP_PRI)) != 0U) {
+            FD_SET(source->fd, &readable);
+        }
+        if ((source->events & INKWELL_LOOP_OUT) != 0U) {
+            FD_SET(source->fd, &writable);
+        }
+        FD_SET(source->fd, &failed);
+        top = source->fd > top ? source->fd : top;
+    }
+
+    struct timeval timeout;
+    struct timeval *wait = NULL;
+    if (wait_ms >= 0) {
+        timeout.tv_sec = wait_ms / 1000;
+        timeout.tv_usec = (wait_ms % 1000) * 1000;
+        wait = &timeout;
+    }
+    const int got = select(top + 1, &readable, &writable, &failed, wait);
+    if (got < 0) {
+        return -errno;
+    }
+    if (got == 0) {
+        return 0;
+    }
+
+    /* Collected first and dispatched second, with each descriptor kept beside its source, for
+       the reason the kqueue backend gives: a callback that frees a slot and fills it again must
+       not hand the newcomer an event that was about the one before. */
+    struct {
+        struct inkwell_loop_source *source;
+        int fd;
+        uint32_t mask;
+    } ready[INKWELL_LOOP_MAX_SOURCES];
+    int count = 0;
+    for (int i = 0; i < INKWELL_LOOP_MAX_SOURCES; ++i) {
+        struct inkwell_loop_source *source = &loop->sources[i];
+        if (!source->active) {
+            continue;
+        }
+        uint32_t mask = 0U;
+        if (FD_ISSET(source->fd, &readable)) {
+            mask |= INKWELL_LOOP_IN;
+        }
+        if (FD_ISSET(source->fd, &writable)) {
+            mask |= INKWELL_LOOP_OUT;
+        }
+        if (FD_ISSET(source->fd, &failed)) {
+            mask |= INKWELL_LOOP_ERR;
+        }
+        if (mask != 0U) {
+            ready[count].source = source;
+            ready[count].fd = source->fd;
+            ready[count].mask = mask;
+            ++count;
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        struct inkwell_loop_source *source = ready[i].source;
+        if (!source->active || source->fd != ready[i].fd) {
+            continue;
+        }
+        source->callback(source->fd, ready[i].mask, source->userdata);
+    }
+    return count;
 }
 #else
 static int backend_dispatch(struct inkwell_loop *loop, int wait_ms) {

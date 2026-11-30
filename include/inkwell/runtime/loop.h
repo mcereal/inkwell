@@ -61,7 +61,8 @@ struct inkwell_loop_source {
 };
 
 struct inkwell_loop {
-    int poll_fd; /* the epoll instance on Linux, the kqueue on macOS, unused on Windows */
+    int poll_fd; /* the epoll instance on Linux, the kqueue on macOS; unused on Windows and ESP-IDF
+                  */
     struct inkwell_wake wake;
     bool running;
     bool stop_requested;
