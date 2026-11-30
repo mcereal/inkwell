@@ -6,7 +6,9 @@
  *
  * Nothing here is one of the calls _GNU_SOURCE changes the shape of.
  */
+#ifndef _GNU_SOURCE /* a build that defines it already (ESP-IDF does) keeps its own */
 #define _GNU_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 
 #include "inkwell/net/resolve.h"
