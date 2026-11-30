@@ -110,6 +110,14 @@ asks at runtime what it can do. Closing a gap is swapping the `<name>_unavailabl
 compiles for a real backend and updating this table. A fourth system is a decision about the
 shape of the stack, in the same way a new area is.
 
+**ESP-IDF (partial).** Under ESP-IDF's build, `CMakeLists.txt` is an ESP-IDF component holding
+`base/` alone, over `runtime/base_esp_idf.c`: the clock is `esp_timer`, the random source the
+chip's generator, and files go through ESP-IDF's VFS. Put the repository under a project's
+`components/` as `inkwell` and `REQUIRES inkwell`. The loop and every area that registers on it
+are not in the component until `runtime/` has a FreeRTOS backend, so calling one fails to link
+rather than refusing. CI builds `tests/esp-idf/` for the ESP32-S3, and flashed to a board it prints
+its checks.
+
 ### Building it
 
 The Mbed TLS generator wants a Python with `jinja2` and `jsonschema`. `make` builds one into

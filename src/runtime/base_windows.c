@@ -35,6 +35,10 @@ bool inkwell_platform_utc_time(time_t epoch, struct tm *out) {
     return gmtime_s(out, &epoch) == 0;
 }
 
+int inkwell_platform_wall_time(struct timespec *out) {
+    return timespec_get(out, TIME_UTC) == TIME_UTC ? 0 : -EINVAL;
+}
+
 int inkwell_platform_file_open_rw(const char *path) {
     return _open(path, _O_RDWR | _O_BINARY | _O_NOINHERIT);
 }

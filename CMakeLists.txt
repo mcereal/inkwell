@@ -2,6 +2,14 @@
 # flags and builds its tests, and as an add_subdirectory() of an application or of inkcell, where
 # it must not reach into the parent's targets or install anything. INKWELL_IS_TOP_LEVEL is what
 # tells them apart - CMAKE_SOURCE_DIR equals this directory only in the first case.
+# A third way: as an ESP-IDF component, when ESP-IDF's build includes this file. That build owns
+# the project, the toolchain and the flags, so nothing below applies; cmake/esp-idf.cmake says
+# what the component holds.
+if(ESP_PLATFORM)
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/esp-idf.cmake)
+    return()
+endif()
+
 cmake_minimum_required(VERSION 3.18)
 project(inkwell VERSION 0.1.0 LANGUAGES C)
 
