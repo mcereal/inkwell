@@ -18,11 +18,14 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <stdio.h>
+#if !defined(ESP_PLATFORM)
+/* ESP-IDF has no mmap and no AF_UNIX: shared memory and descriptor passing refuse there. */
 #include <sys/mman.h>
+#include <sys/un.h>
+#endif
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/un.h>
 #include <unistd.h>
 #endif
 
@@ -475,13 +478,15 @@ int inkwell_socket_pending_error(inkwell_socket socket) {
 #endif
 }
 
+/* Descriptor passing, shared memory and mapping refuse on Windows and on ESP-IDF alike: neither has
+   AF_UNIX's SCM_RIGHTS or mmap(). */
 int inkwell_socket_send_fds(inkwell_socket socket, const void *bytes, size_t len, const int *fds,
                             size_t count) {
     if (socket == INKWELL_SOCKET_INVALID || bytes == NULL || len == 0U ||
         count > INKWELL_FD_PASS_MAX || (fds == NULL && count > 0U)) {
         return -EINVAL;
     }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(ESP_PLATFORM)
     return -ENOSYS;
 #else
     for (size_t i = 0U; i < count; ++i) {
@@ -517,7 +522,7 @@ int inkwell_socket_recv_fds(inkwell_socket socket, void *bytes, size_t len,
         return -EINVAL;
     }
     memset(received, 0, sizeof *received);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(ESP_PLATFORM)
     return -ENOSYS;
 #else
     struct iovec iov = {.iov_base = bytes, .iov_len = len > INT_MAX ? INT_MAX : len};
@@ -569,7 +574,7 @@ int inkwell_fd_shared_memory(size_t size) {
     if (size == 0U) {
         return -EINVAL;
     }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(ESP_PLATFORM)
     return -ENOSYS;
 #elif defined(__linux__)
     /* Not executable, ever - memory handed to another process is data. Linux 6.3 warns about a
@@ -622,7 +627,7 @@ int inkwell_fd_shared_memory_check(int fd, size_t size) {
     if (fd < 0 || size == 0U) {
         return -EINVAL;
     }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(ESP_PLATFORM)
     return -ENOSYS;
 #else
     struct stat st;
@@ -650,7 +655,7 @@ int inkwell_fd_map(int fd, size_t size, bool writable, void **out) {
         return -EINVAL;
     }
     *out = NULL;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(ESP_PLATFORM)
     (void)writable;
     return -ENOSYS;
 #else
@@ -668,7 +673,7 @@ int inkwell_fd_unmap(void *address, size_t size) {
     if (address == NULL || size == 0U) {
         return -EINVAL;
     }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(ESP_PLATFORM)
     return -ENOSYS;
 #else
     return munmap(address, size) == 0 ? 0 : -errno;

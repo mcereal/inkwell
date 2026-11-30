@@ -110,16 +110,21 @@ asks at runtime what it can do. Closing a gap is swapping the `<name>_unavailabl
 compiles for a real backend and updating this table. A fourth system is a decision about the
 shape of the stack, in the same way a new area is.
 
-**ESP-IDF (partial).** Under ESP-IDF's build, `CMakeLists.txt` is an ESP-IDF component holding
-`base/` and `runtime/`. The base leaves stand on `runtime/base_esp_idf.c`: the clock is
-`esp_timer`, the random source is the chip's generator, and files go through ESP-IDF's VFS. The
-loop is `select()` over that VFS, the wake is an eventfd, and a timer is an eventfd that an
-`esp_timer` writes to, which is the same contract as a timerfd. Signals, child processes and the
-crash handler refuse: ESP-IDF has none of the first two and its own panic handler for the third.
-Put the repository under a project's `components/` as `inkwell` and `REQUIRES inkwell`.
-`net/`, `ble/` and `io/` are not in the component until each has a port, so calling one fails to
-link rather than refusing. CI builds `tests/esp-idf/` for the ESP32-S3, and flashed to a board it
-checks the base calls, timers firing and counting, and another task stopping the loop.
+**ESP-IDF.** Under ESP-IDF's build, `CMakeLists.txt` is an ESP-IDF component that holds every
+area, so a program built on inkwell builds for an ESP32 unchanged and asks at run time what it can
+do, the same as on any other system here.
+- **`base/` and `runtime/`:** the clock is `esp_timer`, the random source is the chip's generator,
+  and files go through ESP-IDF's VFS. The loop is `select()` over that VFS, the wake is an eventfd,
+  and a timer is an eventfd that an `esp_timer` writes to.
+- **`codec/`:** all of it, except signature checks, which refuse without Mbed TLS.
+- **`net/`:** stands on lwIP's sockets. There is no resolver yet, no TLS (inkwell's Mbed TLS is not
+  built here) and no local sockets; each of those refuses.
+- **Refusing:** `ble/`, all of `io/`, signals, child processes, the crash handler, descriptor
+  passing and shared memory. ESP-IDF has its own panic handler and no AF_UNIX.
+
+Put the repository under a project's `components/` as `inkwell` and `REQUIRES inkwell`. CI builds
+`tests/esp-idf/` for the ESP32-S3. Flashed to a board, it checks the base calls, the loop's timers
+and wake, and that each missing backend refuses.
 
 ### Building it
 
