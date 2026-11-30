@@ -149,6 +149,10 @@ int64_t inkwell_timer_read(int fd) {
 
 #elif defined(__linux__)
 #include <sys/timerfd.h>
+#elif defined(ESP_PLATFORM)
+#include "esp_idf_eventfd.h"
+
+#include "esp_timer.h"
 #else
 #include <fcntl.h>
 #include <sys/event.h>
@@ -196,6 +200,138 @@ void inkwell_timer_close(int fd) {
     if (fd >= 0) {
         (void)close(fd);
     }
+}
+
+#elif defined(ESP_PLATFORM)
+
+/*
+ * A timer on ESP-IDF: an eventfd, and an esp_timer whose callback adds one to it.
+ *
+ * FreeRTOS has no timerfd, but esp_timer's callbacks run on its own task and an eventfd can be
+ * written from any task and waited on by select() - so the pair is what a timerfd is: a
+ * descriptor that turns readable when the time comes, and whose read says how many times it
+ * did and starts the count again. A periodic timer that fired twice before the loop got to it
+ * reads 2, as on Linux.
+ *
+ * The esp_timer is found by the descriptor through a small table, because the descriptor is the
+ * whole of what timer.h hands a caller. Re-arming or disarming stops it and drains the count, so
+ * an expiry of the old setting is not read as one of the new - which is what timerfd_settime()
+ * does. A callback already running when it is stopped can still add its one; esp_timer gives no
+ * way to wait it out from this side, so a stale expiry is possible there and costs one
+ * spurious wake, which every caller of a timer already tolerates.
+ */
+
+#ifndef INKWELL_ESP_IDF_TIMERS
+#define INKWELL_ESP_IDF_TIMERS 12
+#endif
+
+static struct {
+    int fd;
+    esp_timer_handle_t timer;
+} s_timers[INKWELL_ESP_IDF_TIMERS];
+static bool s_timers_ready;
+
+static void timers_ready(void) {
+    if (!s_timers_ready) {
+        for (size_t i = 0; i < INKWELL_ESP_IDF_TIMERS; ++i) {
+            s_timers[i].fd = -1;
+            s_timers[i].timer = NULL;
+        }
+        s_timers_ready = true;
+    }
+}
+
+static esp_timer_handle_t timer_handle(int fd) {
+    timers_ready();
+    for (size_t i = 0; i < INKWELL_ESP_IDF_TIMERS; ++i) {
+        if (s_timers[i].fd == fd && fd >= 0) {
+            return s_timers[i].timer;
+        }
+    }
+    return NULL;
+}
+
+/* On esp_timer's task: one expiry onto the descriptor the loop is waiting on. */
+static void timer_fired(void *arg) {
+    const uint64_t one = 1;
+    (void)write((int)(intptr_t)arg, &one, sizeof one);
+}
+
+int inkwell_timer_open(void) {
+    timers_ready();
+    size_t slot = INKWELL_ESP_IDF_TIMERS;
+    for (size_t i = 0; i < INKWELL_ESP_IDF_TIMERS; ++i) {
+        if (s_timers[i].fd < 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == INKWELL_ESP_IDF_TIMERS) {
+        return -EMFILE;
+    }
+    const int fd = inkwell_esp_idf_eventfd_open();
+    if (fd < 0) {
+        return fd;
+    }
+    const esp_timer_create_args_t args = {
+        .callback = timer_fired,
+        .arg = (void *)(intptr_t)fd,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "inkwell",
+    };
+    esp_timer_handle_t timer = NULL;
+    if (esp_timer_create(&args, &timer) != ESP_OK) {
+        (void)close(fd);
+        return -ENOMEM;
+    }
+    s_timers[slot].fd = fd;
+    s_timers[slot].timer = timer;
+    return fd;
+}
+
+int64_t inkwell_timer_read(int fd) {
+    uint64_t expirations = 0;
+    if (read(fd, &expirations, sizeof expirations) != (ssize_t)sizeof expirations) {
+        return -errno;
+    }
+    return (int64_t)expirations;
+}
+
+static int timer_set(int fd, uint32_t after_ms, bool repeat) {
+    esp_timer_handle_t timer = timer_handle(fd);
+    if (timer == NULL) {
+        return -EBADF;
+    }
+    /* Not running is ESP_ERR_INVALID_STATE, which is the state wanted. */
+    (void)esp_timer_stop(timer);
+    (void)inkwell_timer_read(fd);
+    if (after_ms == 0U) {
+        return 0;
+    }
+    const uint64_t us = (uint64_t)after_ms * 1000U;
+    const esp_err_t started =
+        repeat ? esp_timer_start_periodic(timer, us) : esp_timer_start_once(timer, us);
+    return started == ESP_OK ? 0 : -EINVAL;
+}
+
+int inkwell_timer_disarm(int fd) {
+    return timer_set(fd, 0U, false);
+}
+
+void inkwell_timer_close(int fd) {
+    if (fd < 0) {
+        return;
+    }
+    timers_ready();
+    for (size_t i = 0; i < INKWELL_ESP_IDF_TIMERS; ++i) {
+        if (s_timers[i].fd == fd) {
+            (void)esp_timer_stop(s_timers[i].timer);
+            (void)esp_timer_delete(s_timers[i].timer);
+            s_timers[i].fd = -1;
+            s_timers[i].timer = NULL;
+        }
+    }
+    (void)close(fd);
 }
 
 #elif !defined(_WIN32)

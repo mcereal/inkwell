@@ -116,3 +116,31 @@ int inkwell_platform_dir_list(const char *dir, void (*visit)(void *context, cons
     closedir(handle);
     return result;
 }
+
+/* ---- the eventfd the wake and the timer are made of (esp_idf_eventfd.h) ---------------------- */
+
+#include "esp_idf_eventfd.h"
+
+#include "esp_vfs_eventfd.h"
+
+int inkwell_esp_idf_eventfd_open(void) {
+    /* Registered once, on first use. The loop is one task, so this is not raced; a program that
+       registered the VFS itself gets ESP_ERR_INVALID_STATE here, and its registration stands. */
+    static bool registered;
+    if (!registered) {
+        const esp_vfs_eventfd_config_t config = {.max_fds = INKWELL_ESP_IDF_EVENTFDS};
+        const esp_err_t err = esp_vfs_eventfd_register(&config);
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+            return err == ESP_ERR_NO_MEM ? -ENOMEM : -EIO;
+        }
+        registered = true;
+    }
+    /* With every slot the registration allowed in use, ESP-IDF's eventfd() returns -1 and leaves
+       errno as it found it; cleared first, so that case reads as the full table it is. */
+    errno = 0;
+    const int fd = eventfd(0, 0);
+    if (fd < 0) {
+        return errno != 0 ? -errno : -EMFILE;
+    }
+    return fd;
+}
