@@ -151,10 +151,10 @@ jobs:
         run: ./build/tests/inkwell_windows_crash_tests.exe
 
   esp-idf:
-    # base/ as an ESP-IDF component (cmake/esp-idf.cmake), built for the ESP32-S3 inside
-    # Espressif's own image, so the port is held to a microcontroller's C library and to the
-    # S3's 32-bit long - which is where newlib's missing timespec_get() turned up.
-    name: ESP-IDF (esp32s3, base/)
+    # base/ and runtime/ as an ESP-IDF component (cmake/esp-idf.cmake), built for the ESP32-S3
+    # inside Espressif's own image, so the port is held to a microcontroller's C library and to
+    # the S3's 32-bit long - which is where newlib's missing timespec_get() turned up.
+    name: ESP-IDF (esp32s3)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
