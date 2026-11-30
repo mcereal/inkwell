@@ -5,7 +5,9 @@
  * _GNU_SOURCE rather than the _POSIX_C_SOURCE the rest of inkwell asks for: the register names
  * on x86-64 (REG_RIP) are behind it, and musl and glibc agree about that much.
  */
+#ifndef _GNU_SOURCE /* a build that defines it already (ESP-IDF does) keeps its own */
 #define _GNU_SOURCE
+#endif
 
 #include "crash_internal.h"
 

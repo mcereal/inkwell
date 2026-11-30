@@ -1,15 +1,20 @@
 #include "inkwell/codec/frame.h"
 
 #include <errno.h>
+#include <stdint.h>
 #include <string.h>
 
 int inkwell_frame_header(uint8_t out[INKWELL_FRAME_HEADER], size_t len) {
     if (out == NULL) {
         return -EINVAL;
     }
+#if SIZE_MAX > UINT32_MAX
+    /* Only a size_t wider than the header can hold a length the header cannot: on a 32-bit
+       target the comparison is always false, and GCC says so. */
     if ((uint64_t)len > UINT32_MAX) {
         return -EMSGSIZE;
     }
+#endif
     for (size_t i = 0U; i < INKWELL_FRAME_HEADER; ++i) {
         out[i] = (uint8_t)((uint64_t)len >> (8U * i));
     }

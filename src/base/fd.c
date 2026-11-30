@@ -1,5 +1,7 @@
 /* _GNU_SOURCE for pipe2() and struct ucred, which glibc and musl both keep behind it. */
+#ifndef _GNU_SOURCE /* a build that defines it already (ESP-IDF does) keeps its own */
 #define _GNU_SOURCE
+#endif
 
 #include "inkwell/base/fd.h"
 

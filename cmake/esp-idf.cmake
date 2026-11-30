@@ -55,3 +55,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
     -std=gnu17 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes
     -Wformat=2)
 set_source_files_properties(${w}/codec/wuffs.c PROPERTIES COMPILE_OPTIONS "-w")
+# Warnings as errors only where asked - tests/esp-idf asks, so CI fails on a new one - rather than
+# in every project that takes the component, whose compiler may be newer than this file.
+if(INKWELL_WERROR)
+    target_compile_options(${COMPONENT_LIB} PRIVATE -Werror)
+endif()
