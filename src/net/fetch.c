@@ -11,6 +11,7 @@
 #include "inkwell/runtime/loop.h"
 
 #include <errno.h>
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -981,8 +982,8 @@ void inkwell_fetch_tick(struct inkwell_fetch *fetch, uint64_t now_ms) {
         now_ms >= conn->last_progress_ms &&
         now_ms - conn->last_progress_ms >= conn->idle_timeout_ms) {
         fetch_note(conn, INKWELL_NET_TIMED_OUT, 0);
-        fetch_fail(fetch, INKWELL_FETCH_TIMED_OUT, "nothing from %s in %u ms", conn->url.host,
-                   conn->idle_timeout_ms);
+        fetch_fail(fetch, INKWELL_FETCH_TIMED_OUT, "nothing from %s in %" PRIu32 " ms",
+                   conn->url.host, conn->idle_timeout_ms);
         return;
     }
     if (conn->phase == FETCH_CONNECTING && now_ms >= conn->attempt_deadline_ms) {
