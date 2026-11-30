@@ -44,7 +44,7 @@ const char *inkwell_log_level_to_string(enum inkwell_log_level level) {
 
 static void format_timestamp(char *buffer, size_t buffer_len) {
     struct timespec ts;
-    if (timespec_get(&ts, TIME_UTC) == 0) {
+    if (inkwell_platform_wall_time(&ts) != 0) {
         snprintf(buffer, buffer_len, "0000-00-00T00:00:00.000Z");
         return;
     }
